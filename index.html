@@ -127,6 +127,21 @@ table.units th{font-weight:500;color:var(--mute)}
 .amtr .line{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
 .amtr .err{font-weight:500;border-left:3px solid var(--ink);padding-left:8px}
 .form .amtc{margin-top:0}
+/* 11/26 캡처로 넣기 */
+.ocrbar{display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.ocrbar button{display:flex;gap:6px;align-items:center;padding:5px 10px;font-size:13.5px}
+.form.drop{outline:2px dashed var(--ink);outline-offset:4px}
+.ocr{border:1.5px dashed var(--ink);background:var(--soft);padding:10px 12px;margin-bottom:10px}
+.ocr .ocrhd{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:500;font-size:13.5px}
+.ocrstage{position:relative;display:inline-block;max-width:100%;margin-top:8px;line-height:0;overflow:hidden;background:#fff;border:1px solid var(--line);touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none}
+.ocrstage.done{touch-action:auto;cursor:default}
+.ocrstage img{display:block;max-width:100%;max-height:min(70vh,640px);width:auto;height:auto;pointer-events:none}
+.ocrsel{position:absolute;border:2px solid var(--ink);box-shadow:0 0 0 9999px rgba(20,20,20,.35);pointer-events:none}
+.ocrmsg{font-size:13px;margin-top:8px}
+.ocrmsg.err{font-weight:500;border-left:3px solid var(--ink);padding-left:10px}
+.ocrdrop{font-size:12.5px;color:var(--mute);margin-top:6px}
+.ocrdrop summary{cursor:pointer}
+.ocrdrop ul{margin:4px 0 0;padding-left:18px}
 
 dialog{border:2px solid var(--ink);padding:0;max-width:560px;width:calc(100% - 32px);background:#fff;color:var(--ink)}
 dialog::backdrop{background:rgba(20,20,20,.35)}
@@ -787,7 +802,8 @@ function ssGet(k){try{return sessionStorage.getItem(k)}catch(e){return null}}
 function ssSet(k,v){try{ if(v==null||v==='') sessionStorage.removeItem(k); else sessionStorage.setItem(k,v);}catch(e){}}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function fmt(n,d){ if(n==null||!isFinite(n)) return null; return Number(n).toLocaleString('ko-KR',{maximumFractionDigits:d||0,minimumFractionDigits:d||0}); }
-var ICON={pin:'<svg class="i" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>'};
+var ICON={pin:'<svg class="i" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
+  img:'<svg class="i" viewBox="0 0 24 24"><path d="M3 5h18v14H3z"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 8"/></svg>'};
 
 var DATA=window.DANJI_DATA||window.DANJI_SAMPLE;
 var IS_SAMPLE=!window.DANJI_DATA;
@@ -1022,6 +1038,7 @@ function select(code,fromList){
 /* 11/08: 로고를 누르면 처음 화면(단지 고르기 전, 검색어·관리비 기준 초기화, 지도 처음 위치)으로 */
 function goHome(){
   ui.sel=null; ui.q=''; ui.feeRange='total'; ui.feeSeason='all';
+  discardOcr();   // 11/26 올린 캡처 그림은 처음 화면으로 가면 지움(쓰던 글은 단지별 초안에 남음)
   $('q').value='';
   ['setDlg','vaultDlg'].forEach(function(id){ var d=$(id); if(d.open) d.close(); });
   renderList(); renderDetail();
@@ -1124,20 +1141,310 @@ function renderUnits(c){
     '<div class="ctrls small">'+esc(rangeText())+' · '+esc(periodText(DATA.meta.feePeriod))+'</div>'+
     '<table class="units"><thead><tr><th>면적</th><th>세대수</th><th>월 관리비(추정)</th></tr></thead><tbody>'+rows+'</tbody></table></section>';
 }
-function rateRadios(name){
-  return '<div class="rate">'+['언급 없음'].concat(RATINGS).map(function(v,i){return '<label><input type="radio" name="'+name+'" value="'+v+'"'+(i===0?' checked':'')+'>'+v+'</label>'}).join('')+'</div>';
+function rateRadios(name,cur){
+  cur=cur||'언급 없음';
+  return '<div class="rate">'+['언급 없음'].concat(RATINGS).map(function(v){return '<label><input type="radio" name="'+name+'" value="'+v+'"'+(v===cur?' checked':'')+'>'+v+'</label>'}).join('')+'</div>';
 }
+/* 11/26: 쓰던 붙여넣기 칸 내용(캡처에서 읽은 글 포함)을 단지별로 메모리에 들고 있어, 화면을 다시 그려도(관리비 기준 버튼, AI 분석 진행 표시 등) 지워지지 않게 함.
+   새로고침하면 사라지고 저장소에는 넣지 않는다. 보관함에 저장하면 비운다 */
+var draft={};
+var RV_SOURCES=['부동산 앱 후기','커뮤니티 글','지인에게 들은 이야기','직접 거주','기타'];
 function renderForm(c){
-  var demo=DEMO[c.code]&&DEMO[c.code].length;
+  var demo=DEMO[c.code]&&DEMO[c.code].length, d=draft[c.code]||{}, da=d.amt||{};
+  var am={text:da.text||'',range:da.range||'total',season:da.season||'',m2:da.m2?parseFloat(da.m2):null};
   return '<section class="card form"><h2>후기 붙여넣기 <span class="note">한 번에 하나, 20~1,000자. 동·호수·전화번호·이메일은 가린 뒤 이 브라우저에만 저장</span></h2>'+
-    '<textarea id="rvText" maxlength="1200" placeholder="다른 곳에서 읽은 이 단지 후기를 붙여넣는다"></textarea>'+
+    '<div class="ocrbar"><button type="button" class="ghost" id="ocrBtn">'+ICON.img+'캡처로 넣기</button><span class="small">후기 캡처를 고르거나 아래 칸에 Ctrl+V로 붙여넣는다. 그림은 이 브라우저 안에서만 읽고 저장하지 않는다.</span>'+
+    '<input type="file" id="ocrFile" accept="image/*" hidden></div>'+ocrPanel(c)+
+    '<textarea id="rvText" maxlength="1200" placeholder="다른 곳에서 읽은 이 단지 후기를 붙여넣는다">'+esc(d.text||'')+'</textarea>'+
     '<div class="small" id="rvLen">0 / 1,000자</div><div class="preview" id="rvPrev" hidden></div>'+
-    '<div class="two"><div><label for="rvSrc">출처</label><select id="rvSrc"><option>부동산 앱 후기</option><option>커뮤니티 글</option><option>지인에게 들은 이야기</option><option>직접 거주</option><option>기타</option></select></div>'+
-    '<div><label for="rvSrcNote">출처 메모 (선택)</label><input type="text" id="rvSrcNote" maxlength="60" placeholder="예: 앱 이름, 글 작성 연도"></div></div>'+
-    '<div class="two"><div><label>이 후기의 주차 평가</label>'+rateRadios('rvPark')+'</div><div><label>이 후기의 관리비 평가</label>'+rateRadios('rvFee')+'</div></div>'+
-    '<label>관리비 금액 (선택, 저장한 뒤 후기 카드에서도 고칠 수 있음)</label>'+amountCtrls(c,null,function(k){return 'id="rvAmt_'+k+'"'})+
+    '<div class="two"><div><label for="rvSrc">출처</label><select id="rvSrc">'+RV_SOURCES.map(function(s){return '<option'+(s===d.src?' selected':'')+'>'+s+'</option>'}).join('')+'</select></div>'+
+    '<div><label for="rvSrcNote">출처 메모 (선택)</label><input type="text" id="rvSrcNote" maxlength="60" placeholder="예: 앱 이름, 글 작성 연도" value="'+esc(d.srcNote||'')+'"></div></div>'+
+    '<div class="two"><div><label>이 후기의 주차 평가</label>'+rateRadios('rvPark',d.park)+'</div><div><label>이 후기의 관리비 평가</label>'+rateRadios('rvFee',d.fee)+'</div></div>'+
+    '<label>관리비 금액 (선택, 저장한 뒤 후기 카드에서도 고칠 수 있음)</label>'+amountCtrls(c,am,function(k){return 'id="rvAmt_'+k+'"'})+
+    '<div class="small" id="rvAmtHint">'+esc(d.hint||'')+'</div>'+
     '<div class="actions"><button type="button" id="rvSave">보관함에 저장</button>'+(demo?'<button type="button" class="ghost" id="demoLoad">시연용 후기 불러오기 ('+DEMO[c.code].length+')</button>':'')+'</div>'+
     '<div class="msg" id="rvMsg"></div></section>';
+}
+function keepDraft(){
+  var c=ui.sel; if(!c||!$('rvText')) return;
+  var pick=function(n){var el=document.querySelector('input[name='+n+']:checked'); return el?el.value:'언급 없음'};
+  var d=draft[c]||(draft[c]={});
+  d.text=$('rvText').value; d.src=$('rvSrc').value; d.srcNote=$('rvSrcNote').value; d.park=pick('rvPark'); d.fee=pick('rvFee');
+  d.amt={text:$('rvAmt_text').value,range:$('rvAmt_range').value,season:$('rvAmt_season').value,m2:$('rvAmt_m2').value};
+}
+
+/* ================= 글에서 금액·계절 찾기 (11/26) =================
+   붙여넣거나 캡처에서 읽은 글에 관리비 금액과 계절이 하나씩만 있으면 금액 비교 칸에 미리 채운다.
+   비어 있는 칸만 채우고, 여러 개면 채우지 않는다. 면적과 범위(총액·공용)는 채우지 않는다
+   (11/26 시험에서 캡처의 ㎡ 기호를 6번 모두 숫자로 잘못 읽음. 후기의 '평'도 공급면적인지 전용면적인지 알 수 없음) */
+var SEASON_WORDS=[[/겨울/,'winter'],[/여름/,'summer'],[/가을/,'autumn'],[/(^|[^가-힣])봄/,'spring']];   // '돌봄' 같은 낱말은 봄으로 보지 않음
+function monthSeason(m){ m=+m; return (m===12||(m>=1&&m<=2))?'winter':m>=3&&m<=5?'spring':m>=6&&m<=8?'summer':m>=9&&m<=11?'autumn':''; }
+function uniq(a){ return a.filter(function(x,i){return a.indexOf(x)===i}); }
+function findAmountHints(text){
+  var t=String(text||''), wons=[], range=false, seasons=[], m;
+  if(/관리비/.test(t)){
+    var re=/(\d+(?:\.\d+)?)\s*만(?:\s*(\d+(?:\.\d+)?)\s*천)?(?:\s*원)?|(\d{1,3}(?:,\d{3})+|\d{4,7})\s*원/g;
+    while((m=re.exec(t))){
+      var before=t.slice(Math.max(0,m.index-2),m.index);
+      if(/[\d.,]$/.test(before)) continue;                          // 숫자 중간에서 시작한 것은 버림
+      if(/[~\-–]\s*$/.test(before)) range=true;                      // '20~25만'처럼 범위로 적은 금액
+      var w=parseWon(m[0]);
+      if(w!=null&&w>=10000&&w<=3000000) wons.push({text:m[0].trim(),won:w});
+    }
+  }
+  SEASON_WORDS.forEach(function(s){ if(s[0].test(t)) seasons.push(s[1]); });
+  var mre=/(\d{1,2})\s*월(?!세)/g;
+  while((m=mre.exec(t))){ if(/\d$/.test(t.slice(0,m.index))) continue; var s=monthSeason(m[1]); if(s) seasons.push(s); }
+  var uw=uniq(wons.map(function(x){return x.won})), us=uniq(seasons);
+  return {won:(uw.length===1&&!range)?wons[0]:null, manyWon:uw.length>1||(range&&uw.length>0), season:us.length===1?us[0]:'', manySeason:us.length>1};
+}
+var SEASON_NAME={winter:'겨울',spring:'봄',summer:'여름',autumn:'가을'};
+/* replace: 캡처에서 읽은 글로 칸을 통째로 바꾼 경우. 지난번에 자동으로 채운 값이 그대로 남아 있으면 지우고 새 글 기준으로 다시 채운다 */
+function applyHints(text,replace){
+  if(!$('rvAmt_text')) return;
+  var d=draft[ui.sel]||(draft[ui.sel]={}), auto=d.auto||{}, tx=$('rvAmt_text'), se=$('rvAmt_season');
+  if(replace){
+    if(auto.text&&tx.value===auto.text) tx.value='';
+    if(auto.season&&se.value===auto.season) se.value='';
+    auto={}; d.hint='';
+  }
+  var h=findAmountHints(text), done=[], skip=[];
+  if(h.won&&!tx.value.trim()){ tx.value=h.won.text; auto.text=h.won.text; done.push('금액 '+h.won.text); }
+  else if(h.manyWon&&!tx.value.trim()) skip.push('금액');
+  if(h.season&&!se.value){ se.value=h.season; auto.season=h.season; done.push('계절 '+SEASON_NAME[h.season]); }
+  else if(h.manySeason&&!se.value) skip.push('계절');
+  var msg='';
+  if(done.length) msg='글에서 찾아 채움: '+done.join(' · ')+'. 맞는지 확인하고 범위와 면적은 직접 고른다.';
+  if(skip.length) msg+=(msg?' ':'')+'글에 '+skip.join('과 ')+'이 여러 개라 채우지 않았다.';
+  if(msg||replace) $('rvAmtHint').textContent=msg;
+  keepDraft(); d=draft[ui.sel]; d.auto=auto; d.hint=msg||(replace?'':d.hint);
+}
+
+/* ================= 캡처로 넣기 (11/26) =================
+   후기 캡처를 이 브라우저 안에서 글자로 읽어 붙여넣기 칸에 넣는다(Tesseract.js, 한국어 데이터).
+   - 그림은 어디로도 보내지 않고 저장하지 않는다. 그림 파일을 바로 글자 읽기 도구(같은 브라우저 안의 작업 스레드)에 넘긴다.
+     보관함에 저장하거나 그림을 닫으면 지운다. 읽은 글은 지금처럼 가린 뒤 저장하고, AI에는 가린 글만 보낸다.
+   - 사용자가 직접 찍은 캡처를 한 번에 한 장만 받는다(여러 장 한꺼번에, 주소로 가져오기, 자동 수집은 만들지 않음).
+   - 글자 읽기 도구는 버튼을 처음 쓸 때만 jsDelivr에서 받는다(약 5MB, 언어 데이터는 브라우저에 남아 다음부터 다시 받지 않음).
+     페이지에서 도는 tesseract.min.js는 무결성 값(SRI)으로 npm 7.0.0 파일과 같은지 확인한다.
+   - 11/26 시험(직접 쓴 예문 캡처 9장): ㎡ 기호 말고 틀린 글자는 1개, ㎡는 6번 모두 숫자로 잘못 읽음. 닉네임·좋아요 줄도 함께 읽힘
+     → 후기 부분 고르기, 읽은 뒤 사람이 확인, 면적은 자동으로 채우지 않음 */
+var OCR_CDN='https://cdn.jsdelivr.net/npm/';
+var OCR_LIB={src:OCR_CDN+'tesseract.js@7.0.0/dist/tesseract.min.js',integrity:'sha384-2BQ3U3OdKOb0Uczxqr41I9UvZkzr4V9Hv8uSzMMZAlmhsFClvdZX5wi5fDCzG+tM'};
+var OCR_OPT={workerPath:OCR_CDN+'tesseract.js@7.0.0/dist/worker.min.js',corePath:OCR_CDN+'tesseract.js-core@7.0.0',langPath:OCR_CDN+'@tesseract.js-data/kor@1.0.0/4.0.0_best_int'};
+var OCR_MAX_BYTES=20*1024*1024, OCR_LOAD_TIMEOUT=window.DANJI_OCR_TIMEOUT||120000;
+var ocr=null, ocrLibP=null, ocrWorkerP=null, ocrSeq=0, ocrLog=null, ocrLast={}, ocrWhole={};   // ocrWhole: 마지막으로 넣은 글을 그림 전체에서 읽었는지(후기 부분을 고르지 않음)
+function loadOcrLib(){
+  if(window.Tesseract) return Promise.resolve(window.Tesseract);
+  if(!ocrLibP) ocrLibP=new Promise(function(res,rej){
+    var s=document.createElement('script'); s.src=OCR_LIB.src; s.integrity=OCR_LIB.integrity; s.crossOrigin='anonymous';
+    s.onload=function(){ if(window.Tesseract) res(window.Tesseract); else { ocrLibP=null; rej(new Error('lib')); } };
+    s.onerror=function(){ ocrLibP=null; s.remove(); rej(new Error('lib')); };
+    document.head.appendChild(s);
+  });
+  return ocrLibP;
+}
+function getOcrWorker(){
+  if(!ocrWorkerP){
+    var p=loadOcrLib().then(function(T){
+      return T.createWorker('kor',1,{workerPath:OCR_OPT.workerPath,corePath:OCR_OPT.corePath,langPath:OCR_OPT.langPath,logger:function(m){ if(ocrLog) ocrLog(m); }});
+    });
+    var timer;
+    ocrWorkerP=Promise.race([p,new Promise(function(res,rej){ timer=setTimeout(function(){rej(new Error('timeout'))},OCR_LOAD_TIMEOUT); })])
+      .then(function(w){ clearTimeout(timer); return w; },function(e){ clearTimeout(timer); ocrWorkerP=null; throw e; });
+  }
+  return ocrWorkerP;
+}
+/* 줄바꿈은 대부분 화면 폭 때문에 생긴 것이라 한 줄로 잇는다. 글자 읽기 도구가 줄마다 문단을 나누기도 해서(11/26 시험),
+   빈 줄로 나뉜 곳도 앞 문단이 마침표·물음표 등으로 끝날 때만 줄을 바꾼다 */
+function glue(a,b){   // 앱이 낱말 중간에서 줄을 바꾼 경우('어떤편인가' / '요?')는 띄우지 않고 붙임
+  return (b.replace(/\s/g,'').length<=3&&/^[가-힣]/.test(b)&&/[가-힣]$/.test(a))?a+b:a+' '+b;
+}
+function cleanOcrText(t){
+  var paras=String(t||'').replace(/\r/g,'').split(/\n\s*\n/).map(function(p){
+    return p.split('\n').map(function(l){return l.trim()}).filter(Boolean).reduce(function(a,l){return a?glue(a,l):l},'').replace(/[ \t]{2,}/g,' ');
+  }).filter(Boolean);
+  var out=[];
+  paras.forEach(function(p){ if(out.length&&!/[.!?…)」”"']$/.test(out[out.length-1])) out[out.length-1]=glue(out[out.length-1],p); else out.push(p); });
+  return out.join('\n').trim();
+}
+/* ---- 글과 답글 나누기 (11/26) ----
+   커뮤니티 글 캡처에는 본문 아래에 답글이 이어지고, 답글마다 '닉네임 아이디 · N시간 전' 줄과 '답글달기' 줄이 붙는다.
+   이런 줄(시간, 답글달기·좋아요·댓글 남기기, 시간 줄 바로 뒤의 짧은 닉네임 줄)을 경계로 글과 답글을 나누고 그 줄은 뺀다.
+   → 닉네임·아이디가 저장 글에 덜 섞이고, 답글에 적힌 거주 경험도 AI 분석에 들어간다.
+   11/26 사용자가 보낸 글·답글 캡처(입주 예정자 질문 + 입주민 답글)에서 정한 규칙. 특정 서비스 이름은 쓰지 않고 흔한 화면 글자만 본다.
+   뺀 줄은 '뺀 줄 보기'로 보여 주고 저장하지 않는다 */
+var OCR_TIME=/(\d+\s*\S{1,3}\s*전|방금|어제|\d{2,4}\s*[.\-\/]\s*\d{1,2}\s*[.\-\/]\s*\d{1,2}\.?)\s*[^가-힣]{0,6}(좋아요)?[^가-힣]{0,6}$/;
+var OCR_ACT=/[답담]\s*[글늘클]\s*[달단]\s*기|댓글\s*(남기기|달기|쓰기)|좋아요\s*\d+|^좋아요$|답글\s*\d+|^(신고|공유|더보기)$/;
+function structureOcr(raw){
+  var lines=String(raw||'').replace(/\r/g,'').split('\n').map(function(l){return l.trim()});
+  var blocks=[], cur=[], header=false, dropped=[];
+  var len=function(l){return l.replace(/\s/g,'').length};
+  // 닉네임·배지 줄: 낱말 3개 이하이고, 마지막 낱말이 숫자·영문이 섞인 아이디 모양이거나 4글자 이하(입주민 같은 배지)
+  // (처음에는 '16글자 이하'로 봤으나 휴대폰 캡처의 짧은 본문 줄 '겨울에 관리비가 30만 원 정도'까지 빼서 바꿈)
+  var nick=function(l){ var w=l.split(/\s+/).filter(function(x){return /[0-9A-Za-z가-힣]/.test(x)});   // 아이콘 부스러기(' ? 등)는 낱말로 안 셈
+    return w.length<=3&&!/[.!?…~]$/.test(l)&&(len(l)<=4||/[0-9A-Za-z]/.test(w[w.length-1])&&len(w[w.length-1])>=4); };
+  function flush(atTime){
+    var ls=cur.filter(Boolean);
+    if(atTime) while(ls.length&&nick(ls[ls.length-1])){ dropped.push(ls.pop()); cur=ls.slice(); }   // 시간 줄 바로 위의 닉네임 줄
+    if(ls.length===1&&nick(ls[0])){ dropped.push(ls[0]); ls=[]; }    // 홀로 있던 닉네임 줄
+    if(ls.length) blocks.push(cur.join('\n'));
+    cur=[];
+  }
+  lines.forEach(function(l){
+    if(!l){ if(cur.length) cur.push(''); return; }
+    if(len(l)<=30&&OCR_TIME.test(l)){ dropped.push(l); flush(true); header=true; return; }
+    if(len(l)<=25&&OCR_ACT.test(l)){ dropped.push(l); flush(); header=true; return; }
+    if(header&&nick(l)){ dropped.push(l); return; }                // 시간·답글달기 줄 바로 뒤의 닉네임·아이디·배지 줄
+    header=false; cur.push(l);
+  });
+  flush();
+  if(blocks.length>1&&len(blocks[blocks.length-1])<=4) dropped.push(blocks.pop().replace(/\n+/g,' '));   // 맨 아래 아이콘 부스러기
+  var parts=blocks.map(cleanOcrText).filter(Boolean);
+  var text=parts.length>1?parts.map(function(t,i){return (i===0?'[글] ':'[답글] ')+t.replace(/\n/g,' ')}).join('\n'):(parts[0]||'');
+  return {text:text,replies:Math.max(0,parts.length-1),dropped:dropped};
+}
+var OCR_GUIDE='후기 본문만 드래그로 고르면 닉네임·날짜·좋아요 같은 글자가 덜 섞인다. 고르지 않으면 그림 전체를 읽는다.';
+function ocrPanel(c){
+  if(!ocr||ocr.code!==c.code) return '';
+  var s=ocr.sel, pick=ocr.stage==='pick'||ocr.stage==='error';
+  var sel=s?'<div class="ocrsel" style="left:'+(s.x*100).toFixed(2)+'%;top:'+(s.y*100).toFixed(2)+'%;width:'+(s.w*100).toFixed(2)+'%;height:'+(s.h*100).toFixed(2)+'%"></div>':'';
+  var acts='';
+  if(pick) acts='<div class="actions"><button type="button" id="ocrRun">'+(s?'고른 부분 읽기':'그림 전체 읽기')+'</button>'+(s?'<button type="button" class="ghost" id="ocrClearSel">고른 부분 지우기</button>':'')+'</div>';
+  else if(ocr.stage==='done') acts='<div class="actions"><button type="button" class="ghost" id="ocrAgain">다른 부분 다시 읽기</button></div>';
+  var msg=ocr.stage==='pick'?(ocr.note?ocr.note+' ':'')+OCR_GUIDE:(ocr.msg||'');
+  return '<div class="ocr" id="ocrBox" data-stage="'+ocr.stage+'"><div class="ocrhd">캡처에서 글자 읽기<button type="button" class="text" id="ocrClose">그림 닫기</button></div>'+
+    '<div class="ocrstage'+(pick?'':' done')+'" id="ocrStage"><img id="ocrImg" alt="올린 캡처" src="'+esc(ocr.url)+'">'+sel+'</div>'+
+    '<div class="ocrmsg'+(ocr.stage==='error'?' err':'')+'" id="ocrMsg" aria-live="polite">'+esc(msg)+'</div>'+
+    (ocr.stage==='done'&&ocr.dropped&&ocr.dropped.length?'<details class="ocrdrop"><summary>뺀 줄 '+ocr.dropped.length+'개 보기</summary><ul>'+ocr.dropped.map(function(l){return '<li>'+esc(l)+'</li>'}).join('')+'</ul></details>':'')+acts+'</div>';
+}
+function refreshOcr(){
+  var c=BY[ui.sel]; if(!c||!$('rvText')) return;
+  var box=$('ocrBox'), html=ocrPanel(c);
+  if(box){ if(html) box.outerHTML=html; else box.remove(); }
+  else if(html){ var bar=document.querySelector('.ocrbar'); if(bar) bar.insertAdjacentHTML('afterend',html); }
+  bindOcr();
+}
+function discardOcr(){
+  if(!ocr) return false;
+  try{ URL.revokeObjectURL(ocr.url); }catch(e){}
+  ocr=null; ocrLog=null; return true;
+}
+function formMsg(t,err){ var m=$('rvMsg'); if(!m) return; m.className='msg'+(err?' err':''); m.textContent=t; }
+function startOcr(file,many){
+  if(!ui.sel||!$('rvText')) return;
+  if(!file||!/^image\//.test(file.type||'')){ formMsg('그림 파일(PNG, JPG 같은 캡처)만 읽는다.',true); return; }
+  if(file.size>OCR_MAX_BYTES){ formMsg('그림이 너무 크다(20MB까지). 후기 부분만 다시 캡처한다.',true); return; }
+  discardOcr();
+  ocr={code:ui.sel,file:file,url:URL.createObjectURL(file),sel:null,stage:'pick',msg:'',note:many?'한 번에 한 장만 읽는다. 첫 번째 그림만 열었다.':'',token:++ocrSeq};
+  formMsg('');
+  refreshOcr();
+  var b=$('ocrBox'); if(b&&b.scrollIntoView) b.scrollIntoView({block:'nearest'});
+}
+function bindOcr(){
+  var st=$('ocrStage'); if(!st||!ocr||!(ocr.stage==='pick'||ocr.stage==='error')) return;
+  var start=null, cur=null;
+  var at=function(e){ var r=st.getBoundingClientRect(); return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))}; };
+  st.addEventListener('pointerdown',function(e){
+    if(e.pointerType==='mouse'&&e.button!==0) return;
+    start=at(e); cur=null; try{ st.setPointerCapture(e.pointerId); }catch(x){} e.preventDefault();
+  });
+  st.addEventListener('pointermove',function(e){
+    if(!start) return;
+    var p=at(e); cur={x:Math.min(start.x,p.x),y:Math.min(start.y,p.y),w:Math.abs(p.x-start.x),h:Math.abs(p.y-start.y)};
+    var d=st.querySelector('.ocrsel'); if(!d){ d=document.createElement('div'); d.className='ocrsel'; st.appendChild(d); }
+    d.style.left=(cur.x*100)+'%'; d.style.top=(cur.y*100)+'%'; d.style.width=(cur.w*100)+'%'; d.style.height=(cur.h*100)+'%';
+  });
+  var end=function(){
+    if(!start) return; start=null;
+    if(!ocr) return;
+    if(cur&&cur.w>=0.03&&cur.h>=0.02) ocr.sel=cur;      // 너무 작게 고르면(클릭) 고른 부분을 지운 것으로 봄
+    else ocr.sel=null;
+    cur=null; refreshOcr();
+  };
+  st.addEventListener('pointerup',end); st.addEventListener('pointercancel',end);
+}
+/* 고른 부분을 자르고, 폭이 600px보다 작은 그림은 2배와 3배로 키운 두 장을 만든다(runOcr에서 둘 다 읽고 고름).
+   11/26: 받은 캡처(244px)는 그대로 읽으면 '주차'를 '추차'로 읽는 등 틀리고 2배가 3배보다 정확함.
+   직접 만든 356px 캡처는 2배에서 '답글달기'·'2시간 전' 줄을 놓치고 3배에서 모두 읽음. 글자 읽기 도구의 확신도 값으로는 둘을 가르지 못함 */
+function prepareImages(job){
+  return new Promise(function(res,rej){
+    var im=new Image();
+    im.onload=function(){
+      var s=job.sel||{x:0,y:0,w:1,h:1}, W=im.naturalWidth, H=im.naturalHeight;
+      var x=Math.round(s.x*W), y=Math.round(s.y*H), sw=Math.max(1,Math.round(s.w*W)), sh=Math.max(1,Math.round(s.h*H));
+      var ks=sw<600?[2,3]:[1];
+      if(!job.sel&&ks[0]===1){ res([job.file]); return; }
+      Promise.all(ks.map(function(k){ return new Promise(function(ok,no){
+        var w=sw*k, h=sh*k, cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+        var g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,w,h); g.imageSmoothingQuality='high'; g.drawImage(im,x,y,sw,sh,0,0,w,h);
+        cv.toBlob(function(b){ b?ok(b):no(new Error('그림을 준비하지 못했다')); },'image/png');
+      }); })).then(res,rej);
+    };
+    im.onerror=function(){ rej(new Error('그림을 열지 못했다')); };
+    im.src=job.url;
+  });
+}
+/* 칸이 비었거나 지난번에 캡처에서 넣은 글 그대로면 바꾸고, 사용자가 쓴 글이 있으면 그 뒤에 붙인다 */
+function putOcrText(code,text,whole){
+  var d=draft[code]||(draft[code]={}), here=ui.sel===code&&$('rvText');
+  var cur=here?$('rvText').value:(d.text||''), how='set', val=text;
+  if(cur.trim()&&cur.trim()!==(ocrLast[code]||'').trim()){ how='append'; val=cur.replace(/\s+$/,'')+'\n'+text; }
+  ocrLast[code]=val; ocrWhole[code]=!!whole; d.text=val;
+  if(here){ var ta=$('rvText'); ta.value=val; ta.dispatchEvent(new Event('input',{bubbles:true})); applyHints(text,how==='set'); }
+  return how;
+}
+function runOcr(){
+  if(!ocr||ocr.stage==='reading') return;
+  var job=ocr, token=job.token, started=Date.now();
+  job.stage='reading'; job.msg='글자 읽기 도구를 준비하는 중'; refreshOcr();
+  ocrLog=function(m){
+    if(!ocr||ocr.token!==token) return;
+    var p=Math.round((m.progress||0)*100), st=String(m.status||''), t;
+    if(/recogniz/.test(st)) t='글자 읽는 중 '+p+'%';
+    else if(/loading/.test(st)) t='글자 읽기 도구를 받는 중(처음 한 번 약 5MB, 다음부터는 바로 시작)'+(p&&p<100?' '+p+'%':'');
+    else t='글자 읽기 도구를 준비하는 중';
+    job.msg=t; var el=$('ocrMsg'); if(el) el.textContent=t;
+  };
+  Promise.all([getOcrWorker(),prepareImages(job)]).then(function(x){
+    var w=x[0], imgs=x[1], out=[];
+    // 작은 그림은 두 배율을 차례로 읽고, 시간·닉네임·답글달기 같은 줄을 더 많이 찾은 쪽을 쓴다(같으면 2배)
+    return imgs.reduce(function(p,img){ return p.then(function(){ return w.recognize(img).then(function(r){ out.push(structureOcr(r&&r.data&&r.data.text)); }); }); },Promise.resolve())
+      .then(function(){ return out.reduce(function(a,b){ return b.dropped.length>a.dropped.length?b:a; }); });
+  }).then(function(st){
+    if(!ocr||ocr.token!==token) return;            // 그 사이 그림을 닫았거나 다른 그림을 올림
+    var text=st.text;
+    job.dropped=st.dropped;
+    if(text.replace(/\s/g,'').length<10){
+      job.stage='error'; job.msg='글자를 거의 찾지 못했다. 후기 부분을 고르거나 글자가 크게 보이게 다시 캡처한다.'; refreshOcr(); return;
+    }
+    var how=putOcrText(job.code,text,!job.sel);
+    job.stage='done'; job.ms=Date.now()-started;
+    job.msg='읽은 글을 아래 칸에 넣었다'+(how==='append'?'(있던 글 뒤에 붙임)':'')+'.'+
+      (st.replies?' 글 1개와 답글 '+st.replies+'개로 나눴다.':'')+
+      (st.dropped.length?' 시간·닉네임·답글달기 같은 줄 '+st.dropped.length+'개는 뺐다.':'')+
+      ' 남은 닉네임·아이디가 없는지, 숫자와 ㎡ 표기가 그림과 같은지 확인한다(㎡는 숫자로 잘못 읽기 쉬움). 그림은 저장하지 않는다.'+
+      (text.length>1000?' 1,000자가 넘는다. 후기 부분만 골라 다시 읽는다.':'');
+    refreshOcr();
+  }).catch(function(e){
+    var why=e&&e.message;
+    if(why!=='lib'&&why!=='timeout'){ var wp=ocrWorkerP; ocrWorkerP=null; if(wp) wp.then(function(w){ try{w.terminate()}catch(x){} },function(){}); }   // 읽다 실패한 작업 스레드는 버리고 다음에 새로 만듦
+    if(!ocr||ocr.token!==token) return;
+    job.stage='error';
+    job.msg=why==='lib'?'글자 읽기 도구를 불러오지 못했다. 인터넷 연결을 확인하고 다시 누른다. 글은 직접 붙여넣어도 된다.':
+      why==='timeout'?'글자 읽기 도구를 받는 데 너무 오래 걸린다. 인터넷 연결을 확인하고 다시 누른다. 글은 직접 붙여넣어도 된다.':
+      '글자를 읽지 못했다('+String(why||e).slice(0,80)+'). 다른 그림으로 다시 해 본다.';
+    refreshOcr();
+  }).then(function(){ if(ocr&&ocr.token===token) ocrLog=null; });
+}
+/* 클립보드·끌어다 놓기에서 그림 파일 하나 꺼내기. 글(text/plain)이 함께 있으면 글 붙여넣기로 본다 */
+function imageFrom(dt,allowText){
+  if(!dt) return null;
+  if(!allowText){ try{ if((dt.getData('text/plain')||'').trim()) return null; }catch(e){} }
+  var files=[].slice.call(dt.files||[]);
+  if(!files.length&&dt.items) [].slice.call(dt.items).forEach(function(it){ if(it.kind==='file'){ var f=it.getAsFile(); if(f) files.push(f); } });
+  var imgs=files.filter(function(f){return /^image\//.test(f.type||'')});
+  return imgs.length?{file:imgs[0],many:imgs.length>1}:null;
 }
 
 /* ================= 후기 카드 ================= */
@@ -1201,11 +1508,28 @@ function bindDetail(c){
     var m=maskText(t); var pv=$('rvPrev');
     pv.hidden=!m.count; pv.textContent=m.count?'저장될 글 (개인정보 '+m.count+'곳 가림)\n'+m.text:'';
   });
+  if(ta.value) ta.dispatchEvent(new Event('input'));   // 11/26 다시 그린 화면에 남겨 둔 글의 글자 수·가림 미리보기
+  bindOcr();
+  // 11/26 캡처 파일을 붙여넣기 칸 쪽으로 끌어다 놓아도 읽음
+  var fs=ta.closest('section');
+  fs.addEventListener('dragover',function(e){ if(e.dataTransfer&&[].indexOf.call(e.dataTransfer.types||[],'Files')>=0){ e.preventDefault(); fs.classList.add('drop'); } });
+  fs.addEventListener('dragleave',function(e){ if(!fs.contains(e.relatedTarget)) fs.classList.remove('drop'); });
+  fs.addEventListener('drop',function(e){
+    fs.classList.remove('drop');
+    var f=imageFrom(e.dataTransfer,true); if(!f) return;
+    e.preventDefault(); startOcr(f.file,f.many);
+  });
   $('rvSave').addEventListener('click',function(){
     var err=validateReview(ta.value); var msg=$('rvMsg');
     if(err){ msg.className='msg err'; msg.textContent=err; return; }
     var am=readAmount({text:$('rvAmt_text').value,range:$('rvAmt_range').value,season:$('rvAmt_season').value,m2:$('rvAmt_m2').value});
     var aerr=amountError(am); if(aerr){ msg.className='msg err'; msg.textContent='관리비 금액: '+aerr; return; }
+    // 11/26 그림 전체에서 읽은 글을 한 글자도 고치지 않고 저장하면 닉네임·아이디 줄이 남았을 수 있어 한 번 묻는다
+    // (후기 부분을 골라 읽었거나 글을 고친 경우에는 묻지 않음. 닉네임은 모양이 정해져 있지 않아 자동으로 가리지 못함)
+    if(ocrWhole[c.code]&&ta.value===ocrLast[c.code]&&
+       !confirm('캡처 그림 전체에서 읽은 글을 고치지 않았다. 닉네임·아이디 같은 줄이 남아 있으면 그대로 저장되고, AI 분석 때 함께 보내진다.\n\n이대로 저장할까?')){
+      msg.className='msg err'; msg.textContent='닉네임·아이디 같은 줄을 지운 뒤 다시 저장한다. 후기 본문만 드래그로 골라 다시 읽어도 된다.'; return;
+    }
     var m=maskText(ta.value.trim());
     var pick=function(n){var el=document.querySelector('input[name='+n+']:checked'); return el?el.value:'언급 없음'};
     var r={id:uid(),code:c.code,text:m.text,masked:m.count,source:$('rvSrc').value,sourceNote:$('rvSrcNote').value.trim(),createdAt:new Date().toISOString(),
@@ -1213,7 +1537,9 @@ function bindDetail(c){
     if(r.ratings.parking.value==='언급 없음') r.ratings.parking.src=null;
     if(r.ratings.fee.value==='언급 없음') r.ratings.fee.src=null;
     var R=loadReviews(); (R[c.code]||(R[c.code]=[])).push(r); saveReviews();
-    renderList(); renderDetail(); var m2=$('rvMsg'); m2.className='msg'; m2.textContent='저장했다. AI 후기 분석을 누르면 6개 항목으로 나눠 본다.';
+    delete draft[c.code]; delete ocrLast[c.code]; delete ocrWhole[c.code];
+    var hadImg=ocr&&ocr.code===c.code&&discardOcr();   // 11/26 캡처 그림은 저장하지 않고 여기서 지움
+    renderList(); renderDetail(); var m2=$('rvMsg'); m2.className='msg'; m2.textContent='저장했다.'+(hadImg?' 캡처 그림은 지웠다.':'')+' AI 후기 분석을 누르면 6개 항목으로 나눠 본다.';
   });
   var dl=$('demoLoad');
   if(dl) dl.addEventListener('click',function(){
@@ -1230,6 +1556,12 @@ function bindDetail(c){
 }
 $('detail').addEventListener('click',function(e){
   var t=e.target.closest('button'); if(!t) return;
+  // 11/26 캡처로 넣기
+  if(t.id==='ocrBtn'){ var fi=$('ocrFile'); fi.value=''; fi.click(); return; }
+  if(t.id==='ocrRun'){ runOcr(); return; }
+  if(t.id==='ocrClearSel'){ if(ocr) ocr.sel=null; refreshOcr(); return; }
+  if(t.id==='ocrAgain'){ if(ocr){ ocr.stage='pick'; ocr.note=''; } refreshOcr(); return; }
+  if(t.id==='ocrClose'){ discardOcr(); refreshOcr(); return; }
   if(t.dataset.demoGo){ select(t.dataset.demoGo,false); return; }
   if(t.dataset.seg){ ui[t.dataset.seg]=t.dataset.v; renderDetail(); return; }
   if(t.dataset.del){
@@ -1256,8 +1588,19 @@ function onAmountChange(s){
   box.querySelector('.amts').innerHTML=amountSummary(c,r.amount);
   var fc=$('fcCard'); if(fc) fc.outerHTML=renderFactcheck(c,dataRating('parking',c),dataRating('fee',c));
 }
+/* 11/26 붙여넣기 칸을 고칠 때마다 단지별 초안에 담아 둠 */
+['input','change'].forEach(function(ev){ $('detail').addEventListener(ev,function(e){ if(e.target.closest&&e.target.closest('section.form')&&e.target.id!=='ocrFile') keepDraft(); }); });
+/* 11/26 Ctrl+V: 클립보드에 그림만 있으면 캡처로 읽고, 글이면 붙여넣은 뒤 금액·계절을 찾아 빈 칸에 채움 */
+document.addEventListener('paste',function(e){
+  if(!ui.sel||!$('rvText')||$('setDlg').open||$('vaultDlg').open) return;
+  var f=imageFrom(e.clipboardData,false);
+  if(f){ e.preventDefault(); startOcr(f.file,f.many); return; }
+  if(e.target===$('rvText')) setTimeout(function(){ if($('rvText')) applyHints($('rvText').value); },0);
+});
 $('detail').addEventListener('change',function(e){
-  var s=e.target; if(s.dataset&&s.dataset.amt){ onAmountChange(s); return; }
+  var s=e.target;
+  if(s.id==='ocrFile'){ var fl=s.files||[]; if(fl.length) startOcr(fl[0],fl.length>1); return; }
+  if(s.dataset&&s.dataset.amt){ onAmountChange(s); return; }
   if(!s.dataset||!s.dataset.rate) return;
   var r=findReview(s.dataset.id); if(!r) return;
   var prev=r.ratings[s.dataset.rate]||{};
@@ -1277,6 +1620,7 @@ function buildPrompt(text){
   '각 항목마다\n- mentioned: 후기에 그 항목 이야기가 있으면 true, 없으면 false\n- rating: mentioned가 true면 "좋음", "보통", "나쁨" 중 하나, false면 null\n'+
   '- evidence: mentioned가 true면 근거 문장을 후기에서 글자 그대로 복사(고치거나 줄이지 않음), false면 ""\n'+
   'summary: 후기 전체를 60자 이내 한 문장으로 요약\n'+
+  (/^\[답글\]/m.test(text)?'이 후기는 한 게시글([글])과 그 답글([답글])을 모은 것이다. 질문, 맞장구, 감탄은 평가 근거로 쓰지 않는다. 글이든 답글이든 거주 경험이나 사실을 말한 문장만 근거로 쓰고, 그런 문장이 없는 항목은 mentioned를 false로 한다. 평가가 서로 다르면 경험을 구체적으로 말한 쪽을 따른다.\n':'')+
   'JSON만 출력한다. 형식: {"items":{"parking":{"mentioned":true,"rating":"나쁨","evidence":"..."},"fee":{...},"transit":{...},"noise":{...},"maintenance":{...},"convenience":{...}},"summary":"..."}\n'+
   '후기:\n"""\n'+text+'\n"""';
 }
@@ -1476,7 +1820,8 @@ $('region').textContent=(DATA.meta.sido&&!IS_SAMPLE?DATA.meta.sido+' ':'')+GU+' 
 if(IS_SAMPLE){ var b=$('banner'); b.hidden=false; b.textContent='data.js가 없어 예시 데이터로 보여 준다(실제 단지 아님). collect.html로 data.js를 만들어 이 파일 옆에 둔다.'; }
 renderList(); renderDetail(); initMap();
 window.DanjiFact={goHome:goHome,maskText:maskText,validateReview:validateReview,dataRating:dataRating,verdict:verdict,checkAnalysis:checkAnalysis,ui:ui,select:select,
-  parseWon:parseWon,amountCheck:amountCheck,feeUnitFor:feeUnitFor,readAmount:readAmount,BY:BY};
+  parseWon:parseWon,amountCheck:amountCheck,feeUnitFor:feeUnitFor,readAmount:readAmount,BY:BY,
+  findAmountHints:findAmountHints,cleanOcrText:cleanOcrText,structureOcr:structureOcr,buildPrompt:buildPrompt,ocrState:function(){return ocr}};
 })();
 </script>
 </body>
