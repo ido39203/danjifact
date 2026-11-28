@@ -1275,15 +1275,23 @@ function cleanOcrText(t){
    11/26 사용자가 보낸 글·답글 캡처(입주 예정자 질문 + 입주민 답글)에서 정한 규칙. 특정 서비스 이름은 쓰지 않고 흔한 화면 글자만 본다.
    뺀 줄은 '뺀 줄 보기'로 보여 주고 저장하지 않는다 */
 var OCR_TIME=/(\d+\s*\S{1,3}\s*전|방금|어제|\d{2,4}\s*[.\-\/]\s*\d{1,2}\s*[.\-\/]\s*\d{1,2}\.?)\s*[^가-힣]{0,6}(좋아요)?[^가-힣]{0,6}$/;
+/* 시간으로 시작하고 뒤에는 '3명이 좋아해요 · 좋아요' 같은 반응 글자만 있는 줄(11/26 받은 후기 카드 캡처의 아래 줄 '2달 전 · 3명이 좋아해요 · 좋아요') */
+var OCR_TIME_HEAD=/^(\d+\s*\S{1,3}\s*전|방금|어제)(?![가-힣])/, OCR_META_WORDS=/좋아해요|좋아요|명이|공감|조회수?|답글|댓글|신고|공유|수정|삭제/g;
+function isTimeLine(l){
+  if(OCR_TIME.test(l)) return true;
+  var m=l.match(OCR_TIME_HEAD); if(!m) return false;
+  return (l.slice(m[0].length).replace(OCR_META_WORDS,'').match(/[가-힣]/g)||[]).length<=3;   // 남은 한글 3자 이하(아이콘을 잘못 읽은 글자)
+}
 var OCR_ACT=/[답담]\s*[글늘클]\s*[달단]\s*기|댓글\s*(남기기|달기|쓰기)|좋아요\s*\d+|^좋아요$|답글\s*\d+|^(신고|공유|더보기)$/;
 function structureOcr(raw){
   var lines=String(raw||'').replace(/\r/g,'').split('\n').map(function(l){return l.trim()});
-  var blocks=[], cur=[], header=false, dropped=[];
+  var blocks=[], cur=[], header=true, dropped=[];   // 맨 위 줄도 닉네임 줄인지 봄(11/26 후기 카드 캡처: 맨 위가 '닉네임 아이디' 줄이고 그 위에 시간 줄이 없음)
   var len=function(l){return l.replace(/\s/g,'').length};
   // 닉네임·배지 줄: 낱말 3개 이하이고, 마지막 낱말이 숫자·영문이 섞인 아이디 모양이거나 4글자 이하(입주민 같은 배지)
   // (처음에는 '16글자 이하'로 봤으나 휴대폰 캡처의 짧은 본문 줄 '겨울에 관리비가 30만 원 정도'까지 빼서 바꿈)
   var nick=function(l){ var w=l.split(/\s+/).filter(function(x){return /[0-9A-Za-z가-힣]/.test(x)});   // 아이콘 부스러기(' ? 등)는 낱말로 안 셈
-    return w.length<=3&&!/[.!?…~]$/.test(l)&&(len(l)<=4||/[0-9A-Za-z]/.test(w[w.length-1])&&len(w[w.length-1])>=4); };
+    // 낱말 중 하나라도 숫자·영문이 섞인 4글자 이상이면 아이디로 봄(11/26: 아이디가 닉네임 앞에 오거나 오른쪽 아이콘이 낱말로 읽힌 경우)
+    return w.length<=3&&!/[.!?…~]$/.test(l)&&(len(l)<=4||w.some(function(x){return /[0-9A-Za-z]/.test(x)&&len(x)>=4})); };
   function flush(atTime){
     var ls=cur.filter(Boolean);
     if(atTime) while(ls.length&&nick(ls[ls.length-1])){ dropped.push(ls.pop()); cur=ls.slice(); }   // 시간 줄 바로 위의 닉네임 줄
@@ -1293,7 +1301,8 @@ function structureOcr(raw){
   }
   lines.forEach(function(l){
     if(!l){ if(cur.length) cur.push(''); return; }
-    if(len(l)<=30&&OCR_TIME.test(l)){ dropped.push(l); flush(true); header=true; return; }
+    if(!/[0-9A-Za-z가-힣]/.test(l)){ dropped.push(l); return; }          // 아이콘만 읽힌 줄
+    if(len(l)<=30&&isTimeLine(l)){ dropped.push(l); flush(true); header=true; return; }
     if(len(l)<=25&&OCR_ACT.test(l)){ dropped.push(l); flush(); header=true; return; }
     if(header&&nick(l)){ dropped.push(l); return; }                // 시간·답글달기 줄 바로 뒤의 닉네임·아이디·배지 줄
     header=false; cur.push(l);
@@ -1821,7 +1830,7 @@ if(IS_SAMPLE){ var b=$('banner'); b.hidden=false; b.textContent='data.js가 없�
 renderList(); renderDetail(); initMap();
 window.DanjiFact={goHome:goHome,maskText:maskText,validateReview:validateReview,dataRating:dataRating,verdict:verdict,checkAnalysis:checkAnalysis,ui:ui,select:select,
   parseWon:parseWon,amountCheck:amountCheck,feeUnitFor:feeUnitFor,readAmount:readAmount,BY:BY,
-  findAmountHints:findAmountHints,cleanOcrText:cleanOcrText,structureOcr:structureOcr,buildPrompt:buildPrompt,ocrState:function(){return ocr}};
+  findAmountHints:findAmountHints,cleanOcrText:cleanOcrText,structureOcr:structureOcr,isTimeLine:isTimeLine,buildPrompt:buildPrompt,ocrState:function(){return ocr}};
 })();
 </script>
 </body>
